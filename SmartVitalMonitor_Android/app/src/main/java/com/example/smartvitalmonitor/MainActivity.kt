@@ -331,7 +331,7 @@ class MainActivity : ComponentActivity() {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 bleConnected = true
                 isDemoMode = false
-                statusMessage = "Connected. Configuring link..."
+                statusMessage = "Connected. Discovering services..."
                 runOnUiThread {
                     ecgSamples.clear()
                     ecgUpdateCount = 0L
@@ -342,24 +342,24 @@ class MainActivity : ComponentActivity() {
                     currentTemp = -1.0f
                     tempValid = false
                 }
-                // High priority link for seamless 100Hz streaming without packet delay
-                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                // Request MTU first to safely support full JSON vital packets
-                if (gatt?.requestMtu(150) != true) {
+                // Delay service discovery slightly (250ms) for Android BLE stack stabilization
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     gatt?.discoverServices()
-                }
+                }, 250)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 bleConnected = false
                 isDemoMode = true
                 statusMessage = "Disconnected. Ready to connect."
-                bluetoothGatt?.close()
-                bluetoothGatt = null
+                try {
+                    bluetoothGatt?.close()
+                    bluetoothGatt = null
+                } catch (_: Exception) {}
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
-            gatt?.discoverServices()
+            // MTU negotiated successfully
         }
 
         @SuppressLint("MissingPermission")
@@ -388,6 +388,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     statusMessage = "Connected, but vital service not found."
                 }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt?,
+            descriptor: BluetoothGattDescriptor?,
+            status: Int
+        ) {
+            if (status == BluetoothGatt.GATT_SUCCESS && gatt != null) {
+                // Request high connection priority and MTU after notification descriptor is enabled
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                gatt.requestMtu(180)
             }
         }
 

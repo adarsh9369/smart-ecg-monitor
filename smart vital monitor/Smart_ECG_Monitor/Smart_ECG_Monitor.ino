@@ -57,7 +57,6 @@ class MyServerCallbacks : public BLEServerCallbacks {
 
   void onDisconnect(BLEServer* server) override {
     deviceConnected = false;
-    server->startAdvertising();
   }
 };
 
@@ -264,18 +263,18 @@ void flushBleQueue() {
     return;
   }
 
-  // Pull accumulated samples from queue (up to 5 samples per batch)
-  float batch[8];
+  // Pull accumulated samples from queue (up to 3 samples per batch to prevent BLE buffer congestion)
+  float batch[4];
   int count = 0;
-  while (bleQueueTail != bleQueueHead && count < 5) {
+  while (bleQueueTail != bleQueueHead && count < 3) {
     batch[count++] = bleQueue[bleQueueTail];
     bleQueueTail = (bleQueueTail + 1) % BLE_QUEUE_SIZE;
   }
 
   if (count == 0) return;
 
-  char json[240];
-  char ecgBatchStr[90] = "[";
+  char json[180];
+  char ecgBatchStr[50] = "[";
   for (int i = 0; i < count; i++) {
     char num[16];
     snprintf(num, sizeof(num), i == 0 ? "%.1f" : ",%.1f", batch[i]);
@@ -283,8 +282,8 @@ void flushBleQueue() {
   }
   strcat(ecgBatchStr, "]");
 
-  char spo2Text[12];
-  char tempText[12];
+  char spo2Text[10];
+  char tempText[10];
 
   // Strictly real sensor readings only — never forge demo values during live sessions!
   if (fingerDetected && spo2Value >= 70.0f && spo2Value <= 100.0f) {
@@ -294,12 +293,12 @@ void flushBleQueue() {
   }
 
   if (tempSensorReady && !isnan(temperatureC) && temperatureC >= 20.0f && temperatureC <= 50.0f) {
-    snprintf(tempText, sizeof(tempText), "%.2f", temperatureC);
+    snprintf(tempText, sizeof(tempText), "%.1f", temperatureC);
   } else {
     strcpy(tempText, "null");
   }
 
-  char bpmText[12];
+  char bpmText[10];
   if (!leadOffConfirmed && bpm >= 35.0f && bpm <= 220.0f) {
     snprintf(bpmText, sizeof(bpmText), "%.0f", bpm);
   } else {
@@ -309,7 +308,7 @@ void flushBleQueue() {
   snprintf(
     json,
     sizeof(json),
-    "{\"ecg\":%.1f,\"ecgs\":%s,\"bpm\":%s,\"spo2\":%s,\"temp\":%s,\"leadOff\":%d,\"demo\":0,\"sensorDemo\":0}",
+    "{\"ecg\":%.1f,\"ecgs\":%s,\"bpm\":%s,\"spo2\":%s,\"temp\":%s,\"leadOff\":%d}",
     batch[count - 1],
     ecgBatchStr,
     bpmText,
@@ -651,6 +650,17 @@ void setup() {
 void loop() {
   static unsigned long lastDisplay = 0;
   static unsigned long lastBLE = 0;
+  static bool wasConnected = false;
+
+  // Restart BLE advertising safely when disconnected
+  if (!deviceConnected && wasConnected) {
+    vTaskDelay(pdMS_TO_TICKS(100));
+    pServer->startAdvertising();
+    wasConnected = false;
+  }
+  if (deviceConnected && !wasConnected) {
+    wasConnected = true;
+  }
 
   // 1. Update Common-Cathode RGB LED States
   updateLEDs();
